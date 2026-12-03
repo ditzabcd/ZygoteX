@@ -5,7 +5,7 @@ PROJECT_NAME    := ZygoteX
 VER_NAME        ?= v1.0.0
 VER_CODE        ?= 100
 
-REQUIRED_NDK_VERSION := 29.0.13113456
+REQUIRED_NDK_VERSION := 27.3.13750724
 MIN_API_LEVEL        := 26
 ABIS                 := arm64-v8a armeabi-v7a x86 x86_64
 
