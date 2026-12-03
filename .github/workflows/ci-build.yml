@@ -19,9 +19,8 @@ jobs:
       - name: Setup Android NDK
         uses: nttld/setup-ndk@main
         with:
-          ndk-version: 29.0.13113456
+          ndk-version: r27d
           local-cache: true
-
       - name: Verify NDK version & setup
         run: |
           make verify-ndk
