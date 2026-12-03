@@ -6,7 +6,6 @@
 #include <string.h>
 #include <unistd.h>
 
-/* Parse /proc/self/maps or /proc/[pid]/maps to find library load address */
 zx_status_t zx_parse_self_maps(const char *lib_name, uintptr_t *load_addr, uintptr_t *text_bias) {
     if (lib_name == NULL || load_addr == NULL) {
         return ZX_ERR_INVALID_ARG;
