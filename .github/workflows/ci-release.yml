@@ -1,18 +1,18 @@
-name: ZygoteX CI/CD & Release
+name: ZygoteX CI/CD Release
 
 on:
   push:
     branches:
       - main
     paths-ignore:
-      - 'CHANGELOG.md'
-      - 'README.md'
+      - "CHANGELOG.md"
+      - "README.md"
   workflow_dispatch:
     inputs:
       bump_override:
-        description: 'Optional version bump override (auto, major, minor, patch)'
+        description: "Version bump override"
         required: false
-        default: 'auto'
+        default: "auto"
         type: choice
         options:
           - auto
@@ -22,323 +22,194 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
-  group: zygotex-ci-${{ github.ref }}
+  group: zygotex-release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  REPO_NAME: ZygoteX
+  PROJECT_NAME: ZygoteX
 
 jobs:
-  build-and-release:
-    name: Build, Package & Release
+  prepare:
+    name: Prepare version and changelog
     runs-on: ubuntu-24.04
-
     outputs:
       version: ${{ steps.version.outputs.version }}
-      release_url: ${{ steps.release.outputs.url }}
-      compiled: ${{ steps.compile.outcome }}
-      packaged: ${{ steps.package.outcome }}
-
+      version_code: ${{ steps.version.outputs.version_code }}
     steps:
-      - name: Validate Telegram Secrets & Notify Triggered
-        id: init_notify
-        env:
-          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          chmod +x .github/workflows/scripts/*.sh .github/workflows/scripts/*.py 2>/dev/null || true
-
-          if [ -z "$BOT_TOKEN" ] || [ -z "$CHAT_ID" ]; then
-            echo "::warning::TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not configured. Telegram notifications will be skipped."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "enabled=true" >> "$GITHUB_OUTPUT"
-
-          SHORT_SHA="${GITHUB_SHA::7}"
-
-          MSG=$(printf "ZygoteX CI — WORKFLOW TRIGGERED\n- repository: %s\n- branch: %s\n- event: %s\n- commit: %s\n- status: started\n\n[view workflow](%s/%s/actions/runs/%s)" \
-            "$REPO_NAME" "${GITHUB_REF_NAME}" "${GITHUB_EVENT_NAME}" "$SHORT_SHA" \
-            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
-
-          curl -sS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
-            -d "chat_id=${CHAT_ID}" \
-            -d "parse_mode=Markdown" \
-            -d "disable_web_page_preview=true" \
-            --data-urlencode "text=${MSG}" >/dev/null || echo "::warning::Failed to send initial Telegram notification"
-
-      - name: Checkout Repository
-        id: checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          submodules: recursive
 
-      - name: Setup Android SDK
-        id: android_sdk
-        uses: android-actions/setup-android@v3
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
 
-      - name: Setup Build Environment & Dependencies
-        id: deps
+      - name: Generate version and changelog
+        id: version
+        env:
+          BUMP_OVERRIDE: ${{ inputs.bump_override || 'auto' }}
         run: |
           set -euo pipefail
-
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential make zip unzip python3 curl git
-
-          ANDROID_SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-
-          echo "Android SDK: $ANDROID_SDK_ROOT"
-
-          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$ANDROID_SDK_ROOT/cmdline-tools" \
-              -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)
-          fi
-
-          if [ -z "${SDKMANAGER:-}" ] || [ ! -x "$SDKMANAGER" ]; then
-            echo "::error::Android SDK manager not found"
-            exit 1
-          fi
-
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-
-          echo "Installing Android NDK 29.0.13113456..."
-
-          "$SDKMANAGER" --install "ndk;29.0.13113456"
-
-          SELECTED_NDK="$ANDROID_SDK_ROOT/ndk/29.0.13113456"
-
-          CLANG="$SELECTED_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
-
-          if [ ! -x "$CLANG" ]; then
-            echo "::error::NDK clang compiler is missing"
-            echo "Expected: $CLANG"
-            find "$SELECTED_NDK/toolchains/llvm/prebuilt" -maxdepth 3 -type f -name clang 2>/dev/null || true
-            exit 1
-          fi
-
-          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$SELECTED_NDK" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$SELECTED_NDK" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$SELECTED_NDK" >> "$GITHUB_ENV"
-
-          echo "$SELECTED_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
-
-          echo "ndk_path=$SELECTED_NDK" >> "$GITHUB_OUTPUT"
-
-          echo "========================================"
-          echo "NDK INSTALLATION VERIFIED"
-          echo "========================================"
-
-          "$CLANG" --version
-
-          test -f "$SELECTED_NDK/source.properties"
-          echo "NDK compiler validation successful"
-
-      - name: Cache Compilation Objects
-        id: cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.ccache
-            loader/build
-            zygiskd/build
-          key: ${{ runner.os }}-zygotex-${{ hashFiles('**/Makefile', '**/*.mk', '**/*.c', '**/*.h') }}
-          restore-keys: |
-            ${{ runner.os }}-zygotex-
-
-      - name: Determine Semantic Version & Generate Changelog
-        id: version
-        run: |
-          chmod +x .github/workflows/scripts/version_and_changelog.py
-
           python3 .github/workflows/scripts/version_and_changelog.py \
-            --override "${{ github.event.inputs.bump_override || 'auto' }}" \
+            --override "$BUMP_OVERRIDE" \
             --github-output "$GITHUB_OUTPUT"
 
-      - name: Notify Compilation Started
-        if: steps.init_notify.outputs.enabled == 'true'
+      - name: Prepare release metadata
+        run: |
+          set -euo pipefail
+          mkdir -p release-meta
+          cp CHANGELOG.md release-meta/CHANGELOG.md
+          cp /tmp/release_notes.md release-meta/release_notes.md
+
+      - name: Upload release metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: zygotex-release-meta
+          path: release-meta/
+          if-no-files-found: error
+          retention-days: 3
+
+  build:
+    name: Build and package native module
+    needs: prepare
+    uses: ./.github/workflows/ci-build.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      version_code: ${{ needs.prepare.outputs.version_code }}
+
+  publish:
+    name: Publish GitHub release
+    needs:
+      - prepare
+      - build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download release metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: zygotex-release-meta
+          path: release-meta
+
+      - name: Download packaged module
+        uses: actions/download-artifact@v4
+        with:
+          name: ZygoteX-build-${{ needs.prepare.outputs.version }}
+          path: dist
+
+      - name: Verify release files
+        id: verify
         env:
-          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-
-          MSG=$(printf "ZygoteX CI — COMPILATION STARTED\n- repository: %s\n- branch: %s\n- target version: %s\n- commit: %s\n- ndk: %s\n- status: compiling" \
-            "$REPO_NAME" "${GITHUB_REF_NAME}" "${{ steps.version.outputs.version }}" "$SHORT_SHA" "$(basename "$ANDROID_NDK_HOME")")
-
-          curl -sS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${CHAT_ID}" \
-            --data-urlencode "text=${MSG}" >/dev/null || true
-
-      - name: Compile ZygoteX Native Binaries
-        id: compile
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
 
-          echo "Using NDK: $ANDROID_NDK_HOME"
+          ASSET="dist/ZygoteX-${VERSION}-release.zip"
+          CHECKSUM="${ASSET}.sha256"
 
-          test -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          test -s "$ASSET" || {
+            echo "::error::Release archive not found: $ASSET"
+            exit 1
+          }
 
-          make clean || true
+          test -s "$CHECKSUM" || {
+            echo "::error::Checksum file not found: $CHECKSUM"
+            exit 1
+          }
 
-          make release \
-            ANDROID_NDK_HOME="$ANDROID_NDK_HOME" \
-            ANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
-            NDK_HOME="$NDK_HOME" \
-            VERSION="${{ steps.version.outputs.version }}" \
-            VERSION_CODE="${{ steps.version.outputs.version_code }}"
+          (
+            cd dist
+            sha256sum -c "$(basename "$CHECKSUM")"
+          )
 
-      - name: Notify Compilation Failed
-        if: failure() && steps.compile.outcome == 'failure' && steps.init_notify.outputs.enabled == 'true'
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+          echo "checksum=$CHECKSUM" >> "$GITHUB_OUTPUT"
+
+      - name: Commit changelog and create tag
+        id: tag
         env:
-          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-
-          MSG=$(printf "ZygoteX CI — BUILD FAILED\n- repository: %s\n- branch: %s\n- commit: %s\n- failed job: compile\n- status: failed\n- details: %s/%s/actions/runs/%s" \
-            "$REPO_NAME" "${GITHUB_REF_NAME}" "$SHORT_SHA" \
-            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
-
-          curl -sS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${CHAT_ID}" \
-            --data-urlencode "text=${MSG}" >/dev/null || true
-
-      - name: Package Final Module Archive
-        id: package
-        if: success()
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BRANCH_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
-          chmod +x .github/workflows/scripts/package_module.sh
-
-          .github/workflows/scripts/package_module.sh \
-            "${{ steps.version.outputs.version }}" \
-            "${{ steps.version.outputs.version_code }}" \
-            "$GITHUB_OUTPUT"
-
-      - name: Commit CHANGELOG.md & Create Git Tag
-        id: git_tag
-        if: success()
-        run: |
-          set -euo pipefail
-
-          VERSION="${{ steps.version.outputs.version }}"
-
-          if git rev-parse "$VERSION" >/dev/null 2>&1; then
-            echo "::error::Tag $VERSION already exists. Aborting to prevent duplicate release."
+          if git show-ref --verify --quiet "refs/tags/${VERSION}"; then
+            echo "::error::Tag ${VERSION} already exists"
             exit 1
           fi
+
+          cp release-meta/CHANGELOG.md CHANGELOG.md
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add CHANGELOG.md
-
           if ! git diff --cached --quiet; then
-            git commit -m "chore(release): update CHANGELOG.md for ${VERSION} [skip ci]"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
+            git commit -m "chore(release): update changelog for ${VERSION} [skip ci]"
+            git push origin "HEAD:${BRANCH_NAME}"
           fi
 
-          git tag -a "$VERSION" -m "Release ${VERSION}"
+          git tag -a "$VERSION" -m "ZygoteX ${VERSION}"
           git push origin "$VERSION"
 
-      - name: Publish Official GitHub Release
+      - name: Publish GitHub release
         id: release
-        if: success()
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
 
-          VERSION="${{ steps.version.outputs.version }}"
-          ASSET_PATH="${{ steps.package.outputs.asset_path }}"
-          SHA256_PATH="${{ steps.package.outputs.sha256_path }}"
-
-          if [ ! -f "$ASSET_PATH" ]; then
-            echo "::error::Final release package not found at $ASSET_PATH"
-            exit 1
-          fi
-
-          RELEASE_URL=$(gh release create "$VERSION" \
-            "$ASSET_PATH" \
-            "$SHA256_PATH" \
+          URL="$(gh release create "$VERSION" \
+            "${{ steps.verify.outputs.asset }}" \
+            "${{ steps.verify.outputs.checksum }}" \
             --title "ZygoteX ${VERSION}" \
-            --notes-file /tmp/release_notes.md \
-            --verify-tag)
+            --notes-file release-meta/release_notes.md \
+            --verify-tag)"
 
-          echo "url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "release_url=$URL" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Backup Workflow Artifact
-        id: artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ZygoteX-${{ steps.version.outputs.version }}
-          path: |
-            ${{ steps.package.outputs.asset_path }}
-            ${{ steps.package.outputs.sha256_path }}
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Notify Release Published & Build Success
-        if: success() && steps.init_notify.outputs.enabled == 'true'
-        env:
-          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-          VERSION="${{ steps.version.outputs.version }}"
-          ASSET_NAME="${{ steps.package.outputs.asset_name }}"
-          RELEASE_URL="${{ steps.release.outputs.url }}"
-          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-
-          MSG=$(printf "ZygoteX CI — BUILD SUCCESS\n- repository: %s\n- branch: %s\n- version: %s\n- commit: %s\n- artifact: %s\n- status: success\n- build: completed\n- release: published\n\n[view workflow](%s) | [view release](%s)" \
-            "$REPO_NAME" "${GITHUB_REF_NAME}" "$VERSION" "$SHORT_SHA" "$ASSET_NAME" "$RUN_URL" "$RELEASE_URL")
-
-          curl -sS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
-            -d "chat_id=${CHAT_ID}" \
-            -d "parse_mode=Markdown" \
-            -d "disable_web_page_preview=true" \
-            --data-urlencode "text=${MSG}" >/dev/null || true
-
-      - name: Notify Unexpected Failure or Cancellation
-        if: always() && steps.compile.outcome != 'failure' && (job.status == 'failure' || job.status == 'cancelled') && steps.init_notify.outputs.enabled == 'true'
-        env:
-          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-          STATUS="${{ job.status }}"
-          FAILED_STEP="unknown"
-
-          if [ "${{ steps.deps.outcome }}" == "failure" ]; then
-            FAILED_STEP="dependency-setup"
-          elif [ "${{ steps.version.outcome }}" == "failure" ]; then
-            FAILED_STEP="version-and-changelog"
-          elif [ "${{ steps.package.outcome }}" == "failure" ]; then
-            FAILED_STEP="packaging"
-          elif [ "${{ steps.git_tag.outcome }}" == "failure" ]; then
-            FAILED_STEP="git-tag"
-          elif [ "${{ steps.release.outcome }}" == "failure" ]; then
-            FAILED_STEP="github-release"
-          elif [ "${{ steps.artifact.outcome }}" == "failure" ]; then
-            FAILED_STEP="artifact-upload"
-          fi
-
-          UPPER_STATUS=$(echo "$STATUS" | tr '[:lower:]' '[:upper:]')
-
-          MSG=$(printf "ZygoteX CI — BUILD %s\n- repository: %s\n- branch: %s\n- commit: %s\n- failed job: %s\n- status: %s\n- details: %s/%s/actions/runs/%s" \
-            "$UPPER_STATUS" "$REPO_NAME" "${GITHUB_REF_NAME}" "$SHORT_SHA" "$FAILED_STEP" "$STATUS" \
-            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
-
-          curl -sS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
-            --data-urlencode "chat_id=${CHAT_ID}" \
-            --data-urlencode "text=${MSG}" >/dev/null || true
+  notify:
+    name: Telegram notification
+    needs:
+      - prepare
+      - build
+      - publish
+    if: always()
+    uses: ./.github/workflows/ci-notify.yml
+    with:
+      stage: "CI/CD release"
+      status: >-
+        ${{
+          needs.prepare.result == 'success' &&
+          needs.build.result == 'success' &&
+          needs.publish.result == 'success' &&
+          'SUCCESS' ||
+          (
+            needs.prepare.result == 'cancelled' ||
+            needs.build.result == 'cancelled' ||
+            needs.publish.result == 'cancelled'
+          ) && 'CANCELLED' ||
+          'FAILED'
+        }}
+      details: >-
+        prepare=${{ needs.prepare.result }},
+        build=${{ needs.build.result }},
+        publish=${{ needs.publish.result }},
+        version=${{ needs.prepare.outputs.version || 'not-generated' }}
+    secrets:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

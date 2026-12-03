@@ -1,0 +1,51 @@
+name: ZygoteX Telegram Notification (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        description: "Pipeline stage"
+        required: true
+        type: string
+      status:
+        description: "Final pipeline status"
+        required: true
+        type: string
+      details:
+        description: "Additional run details"
+        required: false
+        default: ""
+        type: string
+    secrets:
+      TELEGRAM_BOT_TOKEN:
+        required: false
+      TELEGRAM_CHAT_ID:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout notification script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/workflows/scripts/notify_telegram.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Send Telegram notification
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NOTIFY_STAGE: ${{ inputs.stage }}
+          NOTIFY_STATUS: ${{ inputs.status }}
+          NOTIFY_DETAILS: ${{ inputs.details }}
+          PROJECT_NAME: ZygoteX
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          chmod +x .github/workflows/scripts/notify_telegram.sh
+          .github/workflows/scripts/notify_telegram.sh

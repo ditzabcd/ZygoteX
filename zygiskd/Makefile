@@ -36,10 +36,10 @@ INCLUDES = -Isrc -Isrc/root_impl
 .PHONY: all arch clean
 
 all:
-	@for arch in $(ARCHS); do \
+	@set -e; \
+	for arch in $(ARCHS); do \
 		$(MAKE) BUILD_TYPE=$(BUILD_TYPE) BUILD_DIR=$(BUILD_DIR) ARCH=$$arch ZKSU_VERSION=$(ZKSU_VERSION) arch; \
 	done
-
 	@mkdir -p $(OBJ_ROOT)
 	@touch $(OBJ_ROOT)/.done
 

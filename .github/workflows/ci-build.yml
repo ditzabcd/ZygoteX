@@ -1,0 +1,139 @@
+name: ZygoteX Build (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Release version"
+        required: true
+        type: string
+      version_code:
+        description: "Numeric module versionCode"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compile all Android ABIs
+    runs-on: ubuntu-24.04
+    env:
+      NDK_VERSION: "29.0.13113456"
+      API_LEVEL: "25"
+      VERSION: ${{ inputs.version }}
+      VERSION_CODE: ${{ inputs.version_code }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential make zip unzip python3 curl git
+
+      - name: Locate Android SDK and install pinned NDK
+        id: ndk
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" \
+              -type f -name sdkmanager -perm -u+x 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+
+          if [[ -z "$SDKMANAGER" || ! -x "$SDKMANAGER" ]]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT"
+            find "$SDK_ROOT" -maxdepth 5 -type f -name sdkmanager -print 2>/dev/null || true
+            exit 1
+          fi
+
+          echo "Android SDK: $SDK_ROOT"
+          echo "SDK manager: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            --install "ndk;${NDK_VERSION}"
+
+          NDK_ROOT="${SDK_ROOT}/ndk/${NDK_VERSION}"
+          CLANG="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          STRIP="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          AR="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+
+          for tool in "$CLANG" "$STRIP" "$AR"; do
+            if [[ ! -x "$tool" ]]; then
+              echo "::error::Required NDK tool missing: $tool"
+              exit 1
+            fi
+          done
+
+          test -s "$NDK_ROOT/source.properties"
+          "$CLANG" --version
+
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+            echo "ANDROID_NDK_HOME=$NDK_ROOT"
+            echo "ANDROID_NDK_ROOT=$NDK_ROOT"
+            echo "NDK_HOME=$NDK_ROOT"
+            echo "NDK_PATH=$NDK_ROOT"
+            echo "$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          } >> "$GITHUB_ENV"
+
+          echo "ndk_path=$NDK_ROOT" >> "$GITHUB_OUTPUT"
+
+      - name: Verify NDK variables
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          echo "NDK_PATH=$NDK_PATH"
+          test "$NDK_PATH" = "$ANDROID_NDK_HOME"
+          test -x "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+
+      - name: Clean previous build outputs
+        run: make clean
+
+      - name: Compile ZygoteX
+        run: |
+          set -euo pipefail
+
+          make --no-print-directory release \
+            VER_NAME="$VERSION" \
+            VER_CODE="$VERSION_CODE" \
+            ANDROID_HOME="$ANDROID_HOME" \
+            NDK_VERSION="$NDK_VERSION" \
+            NDK_PATH="$NDK_PATH" \
+            API_LEVEL="$API_LEVEL" \
+            ARCHS="arm64-v8a armeabi-v7a x86 x86_64"
+
+      - name: Package and validate module
+        run: |
+          set -euo pipefail
+          chmod +x .github/workflows/scripts/package_module.sh
+          .github/workflows/scripts/package_module.sh \
+            "$VERSION" \
+            "$VERSION_CODE" \
+            "$GITHUB_OUTPUT"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZygoteX-build-${{ inputs.version }}
+          path: |
+            dist/ZygoteX-${{ inputs.version }}-release.zip
+            dist/ZygoteX-${{ inputs.version }}-release.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
