@@ -16,10 +16,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-     - name: Setup Android NDK
-        uses: nttld/setup-ndk@main
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r28c
+          ndk-version: r27d
           local-cache: true
 
       - name: Verify NDK version & setup
