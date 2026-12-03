@@ -129,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           make clean || true
-          make release VERSION="${{ steps.version.outputs.version }}" VERSION_CODE="${{ steps.version.outputs.version_code }}"
+          make release ANDROID_NDK_HOME="$ANDROID_NDK_HOME" VERSION="${{ steps.version.outputs.version }}" VERSION_CODE="${{ steps.version.outputs.version_code }}"
 
       - name: Notify Compilation Failed
         if: failure() && steps.compile.outcome == 'failure' && steps.init_notify.outputs.enabled == 'true'
