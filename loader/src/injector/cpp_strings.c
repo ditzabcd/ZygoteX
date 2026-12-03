@@ -1,6 +1,6 @@
+#include <stdbool.h>
 #include <stdint.h>
 #include "cpp_strings.h"
-
 /* libc++ std::basic_string<char> ABI layout (little-endian Android) */
 struct libcxx_string_long {
   size_t cap;
