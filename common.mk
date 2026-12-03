@@ -1,5 +1,5 @@
 # ZygoteX — Common NDK & Host Build Configuration
-# Target NDK: 29.0.13113456 | Standard: C11
+# Target NDK: r27d | Standard: C11
 
 PROJECT_NAME    := ZygoteX
 VER_NAME        ?= v1.0.0
@@ -51,13 +51,14 @@ READELF := $(TOOLCHAIN_BIN)/llvm-readelf
 # Host compiler for native C11 unit tests
 HOST_CC ?= cc
 
-# Map Android ABI to LLVM target triple
+# Map Android ABI to LLVM target triple (Stripped whitespace to fix clang error)
 define abi_triple
+$(strip \
 $(if $(filter arm64-v8a,$(1)),aarch64-linux-android$(MIN_API_LEVEL),\
 $(if $(filter armeabi-v7a,$(1)),armv7a-linux-androideabi$(MIN_API_LEVEL),\
 $(if $(filter x86,$(1)),i686-linux-android$(MIN_API_LEVEL),\
 $(if $(filter x86_64,$(1)),x86_64-linux-android$(MIN_API_LEVEL),\
-$(error Unsupported ABI: $(1))))))
+$(error Unsupported ABI: $(1)))))))
 endef
 
 # Reproducible build path normalization

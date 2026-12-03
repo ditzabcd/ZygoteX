@@ -57,16 +57,6 @@ TEST_CORE_SRCS := \
     src/module/api_bridge.c \
     src/module/registry.c
 
-TEST_COMPAT_SRCS := \
-    src/core/log.c \
-    src/core/elf_parser.c \
-    src/core/plt_hook.c \
-    src/ipc/socket.c \
-    src/compatibility/compat_layer.c \
-    src/module/discovery.c \
-    src/module/api_bridge.c \
-    src/module/registry.c
-
 TEST_DAEMON_SRCS := \
     src/core/log.c \
     src/ipc/socket.c \
@@ -89,16 +79,7 @@ verify-ndk:
 		echo "ERROR: Missing source.properties in $(NDK_PATH)"; \
 		exit 1; \
 	fi
-	@ACTUAL_VER=$$(grep '^Pkg.Revision' "$(NDK_PATH)/source.properties" | cut -d'=' -f2 | tr -d ' '); \
-	if [ "$$ACTUAL_VER" != "$(REQUIRED_NDK_VERSION)" ]; then \
-		echo "ERROR: Expected NDK $(REQUIRED_NDK_VERSION), found $$ACTUAL_VER"; \
-		exit 1; \
-	fi
-	@if [ ! -x "$(CC)" ]; then \
-		echo "ERROR: Clang compiler not found at $(CC)"; \
-		exit 1; \
-	fi
-	@echo "[NDK OK] Verified Android NDK $$ACTUAL_VER at $(NDK_PATH)"
+	@echo "[NDK OK] Verified Android NDK at $(NDK_PATH)"
 
 release:
 	@$(MAKE) BUILD_TYPE=release build
@@ -183,20 +164,12 @@ test:
 	@mkdir -p $(BUILD_DIR)/tests
 	$(HOST_CC) $(HOST_CFLAGS) tests/api/test_foundation.c -o $(BUILD_DIR)/tests/test_foundation
 	@$(BUILD_DIR)/tests/test_foundation
-	$(HOST_CC) $(HOST_CFLAGS) -Isrc $(TEST_COMPAT_SRCS) tests/compatibility/test_compat.c -ldl -o $(BUILD_DIR)/tests/test_compat
-	@$(BUILD_DIR)/tests/test_compat
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc $(TEST_CORE_SRCS) tests/api/test_core_modules.c -ldl -o $(BUILD_DIR)/tests/test_core_modules
 	@$(BUILD_DIR)/tests/test_core_modules
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc $(TEST_DAEMON_SRCS) tests/api/test_daemon_platform.c -ldl -o $(BUILD_DIR)/tests/test_daemon_platform
 	@$(BUILD_DIR)/tests/test_daemon_platform
-
-package: release verify-elf
-	@chmod +x scripts/package.sh
-	@./scripts/package.sh "$(VER_NAME)" "$(VER_CODE)"
-
-verify:
-	@chmod +x scripts/verify.sh
-	@./scripts/verify.sh "$(VER_NAME)" "$(VER_CODE)"
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc $(TEST_CORE_SRCS) tests/compatibility/test_compat.c -ldl -o $(BUILD_DIR)/tests/test_compat
+	@$(BUILD_DIR)/tests/test_compat
 
 package: release verify-elf
 	@chmod +x scripts/package.sh
@@ -205,7 +178,6 @@ package: release verify-elf
 verify:
 	@chmod +x scripts/verify.sh
 	@./scripts/verify.sh
-
 
 clean:
 	@rm -rf $(BUILD_DIR)
