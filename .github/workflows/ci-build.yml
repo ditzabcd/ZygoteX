@@ -1,172 +1,116 @@
-
-name: ZygoteX Build (Reusable)
+name: ZygoteX CI/CD Build & Release
 
 on:
-  workflow_call:
-    inputs:
-      version:
-        description: "Release version"
-        required: true
-        type: string
-      version_code:
-        description: "Numeric module versionCode"
-        required: true
-        type: string
-
-permissions:
-  contents: read
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
 
 jobs:
   build:
-    name: Compile all Android ABIs
-    runs-on: ubuntu-24.04
-
-    env:
-      NDK_VERSION: "29.0.13113456"
-      API_LEVEL: "25"
-      VERSION: ${{ inputs.version }}
-      VERSION_CODE: ${{ inputs.version_code }}
+    name: Build, Test & Package ZygoteX
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v3
         with:
-          submodules: recursive
-          fetch-depth: 0
+          ndk-version: 29.0.13113456
+          local-cache: true
 
-      - name: Install build dependencies
+      - name: Verify NDK version & setup
         run: |
-          set -euo pipefail
+          make verify-ndk
 
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential make zip unzip python3 curl git
-
-      - name: Locate Android SDK and install pinned NDK
-        id: ndk
-        shell: bash
+      - name: Run Host C11 Unit Tests
         run: |
-          set -euo pipefail
+          make test
 
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-
-          if [[ ! -x "$SDKMANAGER" ]]; then
-            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" \
-              -type f -name sdkmanager -perm -u+x 2>/dev/null \
-              | sort -V | tail -n 1 || true)"
-          fi
-
-          if [[ -z "$SDKMANAGER" || ! -x "$SDKMANAGER" ]]; then
-            echo "::error::sdkmanager not found under $SDK_ROOT"
-            find "$SDK_ROOT" -maxdepth 5 -type f \
-              -name sdkmanager -print 2>/dev/null || true
-            exit 1
-          fi
-
-          echo "Android SDK: $SDK_ROOT"
-          echo "SDK manager: $SDKMANAGER"
-
-          yes | "$SDKMANAGER" \
-            --sdk_root="$SDK_ROOT" \
-            --licenses >/dev/null 2>&1 || true
-
-          "$SDKMANAGER" \
-            --sdk_root="$SDK_ROOT" \
-            --install "ndk;${NDK_VERSION}"
-
-          NDK_ROOT="${SDK_ROOT}/ndk/${NDK_VERSION}"
-          TOOLCHAIN="${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64"
-          NDK_BIN="${TOOLCHAIN}/bin"
-
-          CLANG="${NDK_BIN}/clang"
-          STRIP="${NDK_BIN}/llvm-strip"
-          AR="${NDK_BIN}/llvm-ar"
-
-          for tool in "$CLANG" "$STRIP" "$AR"; do
-            if [[ ! -x "$tool" ]]; then
-              echo "::error::Required NDK tool missing: $tool"
-              exit 1
-            fi
-          done
-
-          test -s "$NDK_ROOT/source.properties"
-
-          echo "================================"
-          echo "NDK INSTALLATION VERIFIED"
-          echo "================================"
-
-          "$CLANG" --version
-
-          # Environment variables must use KEY=VALUE format
-          {
-            echo "ANDROID_HOME=$SDK_ROOT"
-            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
-            echo "ANDROID_NDK_HOME=$NDK_ROOT"
-            echo "ANDROID_NDK_ROOT=$NDK_ROOT"
-            echo "NDK_HOME=$NDK_ROOT"
-            echo "NDK_PATH=$NDK_ROOT"
-          } >> "$GITHUB_ENV"
-
-          # PATH directories belong in GITHUB_PATH, not GITHUB_ENV
-          echo "$NDK_BIN" >> "$GITHUB_PATH"
-
-          echo "ndk_path=$NDK_ROOT" >> "$GITHUB_OUTPUT"
-
-      - name: Verify NDK variables
-        shell: bash
+      - name: Build All ABIs (Release)
         run: |
-          set -euo pipefail
+          make release
 
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
-          echo "NDK_PATH=$NDK_PATH"
-
-          test "$NDK_PATH" = "$ANDROID_NDK_HOME"
-
-          test -x "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
-          test -x "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
-          test -x "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
-
-          echo "NDK verification successful"
-
-      - name: Clean previous build outputs
+      - name: Verify ELF Binaries across ABIs
         run: |
-          set -euo pipefail
-          make clean
+          make verify-elf
 
-      - name: Compile ZygoteX
-        shell: bash
+      - name: Install Package Dependencies (zip)
         run: |
-          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y zip
 
-          make --no-print-directory release \
-            VER_NAME="$VERSION" \
-            VER_CODE="$VERSION_CODE" \
-            ANDROID_HOME="$ANDROID_HOME" \
-            NDK_VERSION="$NDK_VERSION" \
-            NDK_PATH="$NDK_PATH" \
-            API_LEVEL="$API_LEVEL" \
-            ARCHS="arm64-v8a armeabi-v7a x86 x86_64"
-
-      - name: Package and validate module
-        shell: bash
+      - name: Package Module ZIP & Verify Checksums
         run: |
-          set -euo pipefail
+          make package verify
 
-          chmod +x .github/workflows/scripts/package_module.sh
-
-          .github/workflows/scripts/package_module.sh \
-            "$VERSION" \
-            "$VERSION_CODE" \
-            "$GITHUB_OUTPUT"
-
-      - name: Upload build artifact
+      - name: Upload Module Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZygoteX-build-${{ inputs.version }}
-          path: |
-            dist/ZygoteX-${{ inputs.version }}-release.zip
-            dist/ZygoteX-${{ inputs.version }}-release.zip.sha256
-          if-no-files-found: error
-          retention-days: 7
+          name: zygotex-module-release
+          path: build/dist/*.zip
+
+      - name: Send Telegram Notification (Success)
+        if: success() && github.event_name != 'pull_request'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
+            MESSAGE="✅ *ZygoteX Build Success!*%0A- Repository: ${GITHUB_REPOSITORY}%0A- Ref: ${GITHUB_REF}%0A- Commit: ${GITHUB_SHA::7}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=@ditzkrx6886" \
+              -d "text=${MESSAGE}" \
+              -d "parse_mode=Markdown"
+          fi
+
+      - name: Send Telegram Notification (Failure)
+        if: failure() && github.event_name != 'pull_request'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
+            MESSAGE="❌ *ZygoteX Build Failed!*%0A- Repository: ${GITHUB_REPOSITORY}%0A- Ref: ${GITHUB_REF}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=@ditzkrx6886" \
+              -d "text=${MESSAGE}" \
+              -d "parse_mode=Markdown"
+          fi
+
+  release:
+    needs: build
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Module Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: zygotex-module-release
+          path: build/dist
+
+      - name: Create GitHub Release & Upload ZIP
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/dist/*.zip
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Send Telegram Notification (Release)
+        if: success()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
+            MESSAGE="🚀 *ZygoteX Release Published!*%0A- Tag: ${GITHUB_REF_NAME}%0A- [View Release](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME})"
+            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+              -d "chat_id=@ditzkrx6886" \
+              -d "text=${MESSAGE}" \
+              -d "parse_mode=Markdown"
+          fi

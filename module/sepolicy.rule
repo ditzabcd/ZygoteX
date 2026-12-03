@@ -1,0 +1,5 @@
+# ZygoteX SELinux policy rules
+allow zygote zygisk_file dir { open read search }
+allow zygote zygisk_file file { open read execute getattr }
+allow system_server zygisk_file dir { open read search }
+allow system_server zygisk_file file { open read execute getattr }

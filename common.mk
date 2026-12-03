@@ -1,50 +1,107 @@
-ROOT_DIR ?= .
-BUILD_TYPE ?= debug
-API_LEVEL ?= 25
-ARCHS ?= arm64-v8a armeabi-v7a x86 x86_64
-ARCH ?= arm64-v8a
+# ZygoteX — Common NDK & Host Build Configuration
+# Target NDK: 29.0.13113456 | Standard: C11
 
-VER_NAME ?= v1.0.0
-VER_CODE ?= $(shell git -C "$(ROOT_DIR)" rev-list HEAD --count 2>/dev/null || echo 1)
-COMMIT_HASH ?= $(shell git -C "$(ROOT_DIR)" rev-parse --verify --short HEAD 2>/dev/null || echo unknown)
+PROJECT_NAME    := ZygoteX
+VER_NAME        ?= v1.0.0
+VER_CODE        ?= 100
 
-MIN_APATCH_VERSION ?= 10655
-MIN_KSU_VERSION ?= 10940
-MIN_KSUD_VERSION ?= 11425
-MIN_MAGISK_VERSION ?= 26402
+REQUIRED_NDK_VERSION := 29.0.13113456
+MIN_API_LEVEL        := 26
+ABIS                 := arm64-v8a armeabi-v7a x86 x86_64
 
-MODULE_ID ?= zygotex
-MODULE_NAME ?= ZygoteX
+BUILD_TYPE ?= release
+BUILD_DIR  ?= build
 
-NDK_VERSION ?= 29.0.13113456
-ANDROID_HOME ?= $(if $(ANDROID_SDK_ROOT),$(ANDROID_SDK_ROOT),$(HOME)/Android/Sdk)
-NDK_PATH ?= $(if $(ANDROID_NDK_HOME),$(ANDROID_NDK_HOME),$(ANDROID_HOME)/ndk/$(NDK_VERSION))
-TOOLCHAIN = $(NDK_PATH)/toolchains/llvm/prebuilt/linux-x86_64
-
-ifeq ($(TERMUX_VERSION),)
-	CC = $(TOOLCHAIN)/bin/clang
-	AR = $(TOOLCHAIN)/bin/llvm-ar
-	STRIP = $(TOOLCHAIN)/bin/llvm-strip
-	SYSROOT = $(TOOLCHAIN)/sysroot
-else
-	CC = clang
-	AR = llvm-ar
-	STRIP = llvm-strip
+# Resolve Android NDK without hardcoded machine paths
+ifndef NDK_PATH
+    ifneq ($(ANDROID_NDK_HOME),)
+        NDK_PATH := $(ANDROID_NDK_HOME)
+    else ifneq ($(ANDROID_NDK_ROOT),)
+        NDK_PATH := $(ANDROID_NDK_ROOT)
+    else ifneq ($(ANDROID_HOME),)
+        NDK_PATH := $(ANDROID_HOME)/ndk/$(REQUIRED_NDK_VERSION)
+    else ifneq ($(ANDROID_SDK_ROOT),)
+        NDK_PATH := $(ANDROID_SDK_ROOT)/ndk/$(REQUIRED_NDK_VERSION)
+    endif
 endif
 
-BUILD_DIR ?= $(ROOT_DIR)/build
-
-TARGET_arm64-v8a = aarch64-linux-android$(API_LEVEL)
-TARGET_armeabi-v7a = armv7a-linux-androideabi$(API_LEVEL)
-TARGET_x86 = i686-linux-android$(API_LEVEL)
-TARGET_x86_64 = x86_64-linux-android$(API_LEVEL)
-
-ifneq ($(SYSROOT),)
-	CC_ARCH = $(CC) --target=$(TARGET_$(ARCH)) --sysroot=$(SYSROOT)
+# Detect host OS tag for NDK prebuilt toolchain
+UNAME_S := $(shell uname -s)
+UNAME_M := $(shell uname -m)
+ifeq ($(UNAME_S),Linux)
+    HOST_TAG := linux-x86_64
+else ifeq ($(UNAME_S),Darwin)
+    ifeq ($(UNAME_M),arm64)
+        HOST_TAG := darwin-arm64
+    else
+        HOST_TAG := darwin-x86_64
+    endif
 else
-	CC_ARCH = $(CC) --target=$(TARGET_$(ARCH))
+    HOST_TAG := windows-x86_64
 endif
 
-NDK_CFLAGS = -DANDROID -fdata-sections -ffunction-sections -funwind-tables \
-	-fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 \
-	-Wformat -Werror=format-security
+TOOLCHAIN_BIN := $(NDK_PATH)/toolchains/llvm/prebuilt/$(HOST_TAG)/bin
+SYSROOT       := $(NDK_PATH)/toolchains/llvm/prebuilt/$(HOST_TAG)/sysroot
+
+CC      := $(TOOLCHAIN_BIN)/clang
+AR      := $(TOOLCHAIN_BIN)/llvm-ar
+STRIP   := $(TOOLCHAIN_BIN)/llvm-strip
+READELF := $(TOOLCHAIN_BIN)/llvm-readelf
+
+# Host compiler for native C11 unit tests
+HOST_CC ?= cc
+
+# Map Android ABI to LLVM target triple
+define abi_triple
+$(if $(filter arm64-v8a,$(1)),aarch64-linux-android$(MIN_API_LEVEL),\
+$(if $(filter armeabi-v7a,$(1)),armv7a-linux-androideabi$(MIN_API_LEVEL),\
+$(if $(filter x86,$(1)),i686-linux-android$(MIN_API_LEVEL),\
+$(if $(filter x86_64,$(1)),x86_64-linux-android$(MIN_API_LEVEL),\
+$(error Unsupported ABI: $(1))))))
+endef
+
+# Reproducible build path normalization
+REPRO_FLAGS := -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=.
+
+# Base C11 compiler flags
+BASE_CFLAGS := \
+    -std=c11 \
+    -D_GNU_SOURCE \
+    -DZX_VER_NAME=\"$(VER_NAME)\" \
+    -DZX_VER_CODE=$(VER_CODE) \
+    -Wall \
+    -Wextra \
+    -Werror \
+    -Wpedantic \
+    -Wshadow \
+    -Wstrict-prototypes \
+    -Wmissing-prototypes \
+    -Wformat=2 \
+    -fno-common \
+    -fvisibility=hidden \
+    -ffunction-sections \
+    -fdata-sections \
+    $(REPRO_FLAGS)
+
+ifeq ($(BUILD_TYPE),debug)
+    CFLAGS := $(BASE_CFLAGS) -O0 -g3 -DZX_DEBUG=1
+    LDFLAGS := -Wl,--build-id=sha1 -Wl,-z,relro -Wl,-z,now
+else
+    CFLAGS := $(BASE_CFLAGS) -Os -flto -DNDEBUG -fno-unwind-tables -fno-asynchronous-unwind-tables
+    LDFLAGS := -flto -Wl,--gc-sections -Wl,--icf=safe -Wl,--exclude-libs,ALL \
+               -Wl,--build-id=none -Wl,-z,relro -Wl,-z,now
+endif
+
+HOST_CFLAGS := \
+    -std=c11 \
+    -D_GNU_SOURCE \
+    -DZX_VER_NAME=\"$(VER_NAME)\" \
+    -DZX_VER_CODE=$(VER_CODE) \
+    -O2 \
+    -g \
+    -Wall \
+    -Wextra \
+    -Werror \
+    -Wpedantic \
+    -Iinclude \
+    -Itests

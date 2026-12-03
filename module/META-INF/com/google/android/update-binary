@@ -1,0 +1,7 @@
+#!/sbin/sh
+# ZygoteX Updater Binary Wrapper
+umask 022
+ui_print "***********************************"
+ui_print "*         ZygoteX Framework       *"
+ui_print "***********************************"
+exit 0
