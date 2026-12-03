@@ -4,3 +4,9 @@
 [submodule "CSOLoader"]
 	path = loader/src/external/csoloader
 	url = https://github.com/ThePedroo/CSOLoader
+[submodule "loader/src/external/plti"]
+	path = loader/src/external/plti
+	url = https://github.com/PerformanC/PLTI
+[submodule "loader/src/external/csoloader"]
+	path = loader/src/external/csoloader
+	url = https://github.com/ThePedroo/CSOLoader
