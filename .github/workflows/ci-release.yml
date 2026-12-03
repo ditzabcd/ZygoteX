@@ -48,7 +48,7 @@ jobs:
           BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          chmod +x .github/scripts/*.sh .github/scripts/*.py 2>/dev/null || true
+          chmod +x .github/workflows/scripts/*.sh .github/workflows/scripts/*.py 2>/dev/null || true
           if [ -z "$BOT_TOKEN" ] || [ -z "$CHAT_ID" ]; then
             echo "::warning::TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not configured. Telegram notifications will be skipped."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -114,8 +114,8 @@ jobs:
       - name: Determine Semantic Version & Generate Changelog
         id: version
         run: |
-          chmod +x .github/scripts/version_and_changelog.py
-          python3 .github/scripts/version_and_changelog.py \
+          chmod +x .github/workflows/scripts/version_and_changelog.py
+          python3 .github/workflows/scripts/version_and_changelog.py \
             --override "${{ github.event.inputs.bump_override || 'auto' }}" \
             --github-output "$GITHUB_OUTPUT"
 
@@ -160,8 +160,8 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          chmod +x .github/scripts/package_module.sh
-          .github/scripts/package_module.sh \
+          chmod +x .github/workflows/scripts/package_module.sh
+          .github/workflows/scripts/package_module.sh \
             "${{ steps.version.outputs.version }}" \
             "${{ steps.version.outputs.version_code }}" \
             "$GITHUB_OUTPUT"
