@@ -1,0 +1,25 @@
+type zygotex_file file_type
+typeattribute zygotex_file mlstrustedobject
+allow zygote zygotex_file sock_file {read write}
+
+allow zygote magisk lnk_file read
+allow zygote unlabeled file {read open}
+allow zygote zygote capability sys_chroot
+
+# Allow setns on Zygote child mount namespaces
+allow zygote su dir search
+allow zygote su {lnk_file file} read
+allow zygote ksu dir search
+allow zygote ksu {lnk_file file} read
+
+allow zygote adb_data_file dir search
+allow zygote adb_data_file file *
+allow zygote proc file {read open}
+allow zygote nsfs file {read open}
+allow zygote zygote process execmem
+allow system_server system_server process execmem
+allow zygote tmpfs file *
+allow zygote appdomain_tmpfs file *
+
+# Required for Tango translator Zygote
+allow zygote system_lib_file file execmod

@@ -1,0 +1,7 @@
+id=${moduleId}
+name=${moduleName}
+version=${versionName}
+versionCode=${versionCode}
+author=ZygoteX
+description=Standalone implementation of Zygisk.
+managedFeatures=kernel_umount
