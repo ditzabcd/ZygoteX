@@ -2,19 +2,52 @@ name: ZygoteX CI/CD Build & Release
 
 on:
   push:
-    branches: [ main, master ]
-    tags: [ 'v*' ]
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.gitignore'
   pull_request:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.gitignore'
+
+permissions:
+  contents: write
 
 jobs:
   build:
     name: Build, Test & Package ZygoteX
     runs-on: ubuntu-latest
+    outputs:
+      ver_name: ${{ steps.meta.outputs.ver_name }}
+      ver_code: ${{ steps.meta.outputs.ver_code }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract version metadata
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER_NAME="${GITHUB_REF_NAME}"
+          else
+            VER_NAME=$(grep -E '^VER_NAME' common.mk | awk -F':=|\\?=' '{print $2}' | xargs)
+          fi
+          VER_CODE=$(grep -E '^VER_CODE' common.mk | awk -F':=|\\?=' '{print $2}' | xargs)
+          echo "ver_name=${VER_NAME:-v1.0.0}" >> "$GITHUB_OUTPUT"
+          echo "ver_code=${VER_CODE:-100}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
@@ -23,28 +56,22 @@ jobs:
           local-cache: true
 
       - name: Verify NDK version & setup
-        run: |
-          make verify-ndk
+        run: make verify-ndk
 
       - name: Run Host C11 Unit Tests
-        run: |
-          make test
+        run: make test
 
       - name: Build All ABIs (Release)
-        run: |
-          make release
+        run: make release VER_NAME="${{ steps.meta.outputs.ver_name }}" VER_CODE="${{ steps.meta.outputs.ver_code }}"
 
       - name: Verify ELF Binaries across ABIs
-        run: |
-          make verify-elf
+        run: make verify-elf
 
       - name: Install Package Dependencies (zip)
-        run: |
-          sudo apt-get update && sudo apt-get install -y zip
+        run: sudo apt-get update && sudo apt-get install -y zip
 
       - name: Package Module ZIP & Verify Checksums
-        run: |
-          make package verify
+        run: make package verify VER_NAME="${{ steps.meta.outputs.ver_name }}" VER_CODE="${{ steps.meta.outputs.ver_code }}"
 
       - name: Upload Module Artifact
         uses: actions/upload-artifact@v4
@@ -58,7 +85,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
-            MESSAGE="✅ *ZygoteX Build Success!*%0A- Repository: ${GITHUB_REPOSITORY}%0A- Ref: ${GITHUB_REF}%0A- Commit: ${GITHUB_SHA::7}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            MESSAGE="✅ *ZygoteX Build Success!*%0A- Repository: ${GITHUB_REPOSITORY}\%0A- Version:${{ steps.meta.outputs.ver_name }} (${{ steps.meta.outputs.ver_code }})\%0A- Commit:${GITHUB_SHA::7}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               -d "chat_id=@ditzkrx6886" \
               -d "text=${MESSAGE}" \
@@ -71,7 +98,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
-            MESSAGE="❌ *ZygoteX Build Failed!*%0A- Repository: ${GITHUB_REPOSITORY}%0A- Ref: ${GITHUB_REF}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            MESSAGE="❌ *ZygoteX Build Failed!*%0A- Repository: ${GITHUB_REPOSITORY}%0A- Ref: ${GITHUB_REF}\%0A- Commit:${GITHUB_SHA::7}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               -d "chat_id=@ditzkrx6886" \
               -d "text=${MESSAGE}" \
@@ -81,12 +108,14 @@ jobs:
   release:
     needs: build
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: success() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Download Module Artifact
         uses: actions/download-artifact@v4
@@ -97,8 +126,11 @@ jobs:
       - name: Create GitHub Release & Upload ZIP
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.build.outputs.ver_name }}
+          name: ZygoteX ${{ needs.build.outputs.ver_name }}
           files: build/dist/*.zip
           generate_release_notes: true
+          overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -108,7 +140,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
-            MESSAGE="🚀 *ZygoteX Release Published!*%0A- Tag: ${GITHUB_REF_NAME}%0A- [View Release](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME})"
+            MESSAGE="🚀 *ZygoteX Release Published!*%0A- Version: ${{ needs.build.outputs.ver_name }}%0A- [View Release](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${{ needs.build.outputs.ver_name }})"
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               -d "chat_id=@ditzkrx6886" \
               -d "text=${MESSAGE}" \
