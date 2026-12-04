@@ -15,10 +15,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-extern zx_status_t zx_loader_run_specialize_cycle(const char *workdir,
-                                                  bool is_server,
-                                                  zx_canonical_app_args_t *app_args,
-                                                  zx_canonical_server_args_t *srv_args);
+zx_status_t zx_loader_run_specialize_cycle(const char *workdir,
+                                           bool is_server,
+                                           zx_canonical_app_args_t *app_args,
+                                           zx_canonical_server_args_t *srv_args);
 
 typedef struct {
     zx_daemon_state_t *state;
@@ -112,7 +112,7 @@ static void test_end_to_end_daemon_to_loader_specialize(zx_test_ctx_t *t) {
     mock_daemon_srv_t srv_ctx = {
         .state = &dstate,
         .server_fd = srv_fd,
-        .max_requests = 2
+        .max_requests = 1
     };
     pthread_t th;
     ZX_ASSERT_EQ_INT(t, pthread_create(&th, NULL, daemon_server_worker, &srv_ctx), 0);
@@ -129,6 +129,7 @@ static void test_end_to_end_daemon_to_loader_specialize(zx_test_ctx_t *t) {
         ZX_ASSERT_EQ_INT(t, app_args.mount_sysprop_overrides, 1);
     }
 
+    shutdown(srv_fd, SHUT_RDWR);
     close(srv_fd);
     pthread_join(th, NULL);
     zx_daemon_cleanup(&dstate);
