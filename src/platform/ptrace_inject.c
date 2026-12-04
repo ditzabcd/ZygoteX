@@ -47,7 +47,7 @@ static bool set_regs(pid_t pid, const zx_regs_t *regs) {
     return ptrace(PTRACE_SETREGSET, pid, (void *)(uintptr_t)NT_PRSTATUS, &iov) == 0;
 }
 
-static uintptr_t get_pc(const zx_regs_t *regs) {
+ZX_UNUSED static uintptr_t get_pc(const zx_regs_t *regs) {
 #if defined(__aarch64__)
     return (uintptr_t)regs->pc;
 #elif defined(__arm__)
@@ -59,7 +59,7 @@ static uintptr_t get_pc(const zx_regs_t *regs) {
 #endif
 }
 
-static void set_pc(zx_regs_t *regs, uintptr_t pc) {
+ZX_UNUSED static void set_pc(zx_regs_t *regs, uintptr_t pc) {
 #if defined(__aarch64__)
     regs->pc = (uint64_t)pc;
     /* Clear PSTATE.BTYPE [11:10] for ARMv9 BTI safety */
@@ -78,7 +78,7 @@ static void set_pc(zx_regs_t *regs, uintptr_t pc) {
 #endif
 }
 
-static uintptr_t get_sp(const zx_regs_t *regs) {
+ZX_UNUSED static uintptr_t get_sp(const zx_regs_t *regs) {
 #if defined(__aarch64__)
     return (uintptr_t)regs->sp;
 #elif defined(__arm__)
@@ -90,7 +90,7 @@ static uintptr_t get_sp(const zx_regs_t *regs) {
 #endif
 }
 
-static void set_sp(zx_regs_t *regs, uintptr_t sp) {
+ZX_UNUSED static void set_sp(zx_regs_t *regs, uintptr_t sp) {
 #if defined(__aarch64__)
     regs->sp = (uint64_t)sp;
 #elif defined(__arm__)
@@ -159,7 +159,7 @@ static uintptr_t find_remote_module_base(pid_t pid, const char *mod_substr,
         uintptr_t start = 0;
         uintptr_t offset = 0;
         int path_pos = 0;
-        if (sscanf(line, "%lx-%*x %*4s %lx %*x:%*x %*u %n", &start, &offset, &path_pos) >= 2) {
+        if (sscanf(line, "%" SCNxPTR "-%*x %*4s %" SCNxPTR " %*x:%*x %*u %n", &start, &offset, &path_pos) >= 2) {
             if (base == 0 || offset == 0) {
                 base = start - offset;
                 if (out_path != NULL && path_cap > 0 && path_pos > 0) {
