@@ -1,28 +1,23 @@
 #!/system/bin/sh
 MODPATH=${0%/*}
 WORKDIR="/data/system/zygotex"
-ABI=$(getprop ro.product.cpu.abi)
-ABI_BIN="$MODPATH/bin/$ABI/zygotexd"
 
-echo "=== ZygoteX Status ==="
-echo "ABI: $ABI"
+if [ ! -d "$WORKDIR/bin" ] && [ -f "$MODPATH/post-fs-data.sh" ]; then
+    sh "$MODPATH/post-fs-data.sh"
+    sleep 1
+fi
 
-PID=$(pidof zygotexd 2>/dev/null)
-if [ -n "$PID" ]; then
-    echo "Daemon: Running (PID $PID)"
+CTL_BIN=""
+if [ -x "$WORKDIR/bin/zygotex-ctl64" ]; then
+    CTL_BIN="$WORKDIR/bin/zygotex-ctl64"
+elif [ -x "$WORKDIR/bin/zygotex-ctl32" ]; then
+    CTL_BIN="$WORKDIR/bin/zygotex-ctl32"
+fi
+
+echo "=== ZygoteX Provider Status ==="
+if [ -n "$CTL_BIN" ]; then
+    "$CTL_BIN" refresh --workdir "$WORKDIR" >/dev/null 2>&1 || true
+    "$CTL_BIN" status --workdir "$WORKDIR"
 else
-    echo "Daemon: Stopped, starting zygotexd..."
-    mkdir -p "$WORKDIR"
-    if [ -x "$ABI_BIN" ]; then
-        "$ABI_BIN" --workdir "$WORKDIR" &
-        sleep 1
-        NEW_PID=$(pidof zygotexd 2>/dev/null)
-        if [ -n "$NEW_PID" ]; then
-            echo "Daemon: Started (PID $NEW_PID)"
-        else
-            echo "Daemon: Failed to start"
-        fi
-    else
-        echo "Error: Binary not found for $ABI"
-    fi
+    echo "Error: zygotex-ctl binary not deployed in $WORKDIR/bin"
 fi

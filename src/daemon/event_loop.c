@@ -22,40 +22,57 @@ static void close_cached_modules(zx_daemon_state_t *state) {
     state->module_count = 0;
 }
 
+static const char *target_abi_name(bool is_64bit) {
+#if defined(__aarch64__) || defined(__arm__)
+    return is_64bit ? "arm64-v8a" : "armeabi-v7a";
+#elif defined(__x86_64__) || defined(__i386__)
+    return is_64bit ? "x86_64" : "x86";
+#else
+    return is_64bit ? "arm64-v8a" : "armeabi-v7a";
+#endif
+}
+
 zx_status_t zx_daemon_refresh_modules(zx_daemon_state_t *state) {
     if (state == NULL) {
         return ZX_ERR_INVALID_ARG;
     }
 
     close_cached_modules(state);
+    memset(state->report_entries, 0, sizeof(state->report_entries));
+    state->report_count = 0;
 
-    const char *abi_name = state->is_64bit ? "arm64-v8a" : "armeabi-v7a";
-#if defined(__x86_64__)
-    abi_name = "x86_64";
-#elif defined(__i386__)
-    abi_name = "x86";
-#endif
+    const char *abi_name = target_abi_name(state->is_64bit);
 
-    zx_discovered_module_t discovered[ZX_MAX_MODULES];
-    size_t count = 0;
-    zx_status_t st = zx_discovery_scan_dir(state->modules_dir, abi_name, false,
-                                           discovered, ZX_MAX_MODULES, &count);
+    zx_status_t st = zx_discovery_scan_detailed(state->modules_dir, abi_name, false,
+                                                state->report_entries, ZX_MAX_MODULES,
+                                                &state->report_count);
     if (st != ZX_OK) {
         return st;
     }
 
     size_t loaded = 0;
-    for (size_t i = 0; i < count; i++) {
-        int mfd = zx_discovery_create_sealed_memfd(discovered[i].so_path, discovered[i].name);
-        if (mfd < 0) {
-            LOGW("failed to cache sealed memfd for '%s'", discovered[i].name);
+    for (size_t i = 0; i < state->report_count; i++) {
+        zx_module_report_entry_t *rep = &state->report_entries[i];
+        if (rep->status != ZX_MOD_STATUS_READY) {
+            if (rep->status != ZX_MOD_STATUS_NO_ZYGISK) {
+                LOGI("module '%s' (%s): status=%s",
+                     rep->name, abi_name, zx_module_status_name(rep->status));
+            }
             continue;
         }
-        memcpy(state->modules[loaded].name, discovered[i].name,
+
+        int mfd = zx_discovery_create_sealed_memfd(rep->so_path, rep->name);
+        if (mfd < 0) {
+            rep->status = ZX_MOD_STATUS_LOAD_FAILED;
+            LOGW("failed to cache sealed memfd for '%s'", rep->name);
+            continue;
+        }
+
+        memcpy(state->modules[loaded].name, rep->name,
                sizeof(state->modules[loaded].name));
         state->modules[loaded].name[sizeof(state->modules[loaded].name) - 1] = '\0';
 
-        memcpy(state->modules[loaded].so_path, discovered[i].so_path,
+        memcpy(state->modules[loaded].so_path, rep->so_path,
                sizeof(state->modules[loaded].so_path));
         state->modules[loaded].so_path[sizeof(state->modules[loaded].so_path) - 1] = '\0';
 
@@ -64,7 +81,8 @@ zx_status_t zx_daemon_refresh_modules(zx_daemon_state_t *state) {
     }
 
     state->module_count = loaded;
-    LOGI("cached %zu active module(s) from %s", loaded, state->modules_dir);
+    LOGI("cached %zu ready module(s) (%s) from %s (scanned %zu)",
+         loaded, abi_name, state->modules_dir, state->report_count);
     return ZX_OK;
 }
 
@@ -239,6 +257,48 @@ zx_status_t zx_daemon_handle_client(zx_daemon_state_t *state, int client_fd) {
         case ZX_IPC_REFRESH_MODULES:
             zx_daemon_refresh_modules(state);
             return zx_ipc_write_u8(client_fd, 1);
+
+        case ZX_IPC_GET_MODULE_REPORT: {
+            if (zx_ipc_write_size(client_fd, state->report_count) != ZX_OK) {
+                return ZX_ERR_IO;
+            }
+            for (size_t i = 0; i < state->report_count; i++) {
+                const zx_module_report_entry_t *rep = &state->report_entries[i];
+                if (zx_ipc_write_string(client_fd, rep->name) != ZX_OK ||
+                    zx_ipc_write_u8(client_fd, (uint8_t)rep->status) != ZX_OK) {
+                    return ZX_ERR_IO;
+                }
+            }
+            return ZX_OK;
+        }
+
+        case ZX_IPC_GET_PROVIDER_STATUS: {
+            uint32_t reg_count = 0;
+            uint32_t cb_count = 0;
+            uint32_t inj_count = 0;
+            if (zx_ipc_read_u32(client_fd, &inj_count) == ZX_OK &&
+                zx_ipc_read_u32(client_fd, &reg_count) == ZX_OK &&
+                zx_ipc_read_u32(client_fd, &cb_count) == ZX_OK) {
+                if (inj_count > 0) {
+                    state->zygote_inject_count = inj_count;
+                }
+                if (reg_count > 0) {
+                    state->registered_module_count = reg_count;
+                }
+                if (cb_count > 0) {
+                    state->callback_exec_count = cb_count;
+                }
+            }
+            if (zx_ipc_write_u32(client_fd, (uint32_t)state->root_backend) != ZX_OK ||
+                zx_ipc_write_u32(client_fd, (uint32_t)state->report_count) != ZX_OK ||
+                zx_ipc_write_u32(client_fd, (uint32_t)state->module_count) != ZX_OK ||
+                zx_ipc_write_u32(client_fd, state->zygote_inject_count) != ZX_OK ||
+                zx_ipc_write_u32(client_fd, state->registered_module_count) != ZX_OK ||
+                zx_ipc_write_u32(client_fd, state->callback_exec_count) != ZX_OK) {
+                return ZX_ERR_IO;
+            }
+            return ZX_OK;
+        }
 
         default:
             LOGW("unknown IPC opcode %u from pid %d", action, cred.pid);

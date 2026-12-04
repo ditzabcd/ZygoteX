@@ -8,6 +8,7 @@
 
 #include "core/common.h"
 #include "core/config.h"
+#include "internal/module_internal.h"
 #include "platform/android.h"
 
 #ifdef __cplusplus
@@ -31,8 +32,15 @@ typedef struct {
     zx_cached_module_t modules[ZX_MAX_MODULES];
     size_t module_count;
 
+    zx_module_report_entry_t report_entries[ZX_MAX_MODULES];
+    size_t report_count;
+
     pid_t companion_pids[ZX_MAX_COMPANION_PROCS];
     size_t companion_count;
+
+    uint32_t zygote_inject_count;
+    uint32_t registered_module_count;
+    uint32_t callback_exec_count;
 
     int server_fd;
     int epoll_fd;

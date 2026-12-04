@@ -23,7 +23,9 @@ typedef enum {
     ZX_IPC_GET_MODULE_DIR          = 6,
     ZX_IPC_ZYGOTE_RESTART          = 7,
     ZX_IPC_SYSTEM_SERVER_STARTED   = 8,
-    ZX_IPC_REFRESH_MODULES         = 9
+    ZX_IPC_REFRESH_MODULES         = 9,
+    ZX_IPC_GET_MODULE_REPORT       = 10,
+    ZX_IPC_GET_PROVIDER_STATUS     = 11
 } zx_ipc_action_t;
 
 /* Datagram event codes sent from zygotexd to zygotex-ctl monitor */

@@ -170,6 +170,8 @@ test:
 	@$(BUILD_DIR)/tests/test_daemon_platform
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc $(TEST_CORE_SRCS) tests/compatibility/test_compat.c -ldl -o $(BUILD_DIR)/tests/test_compat
 	@$(BUILD_DIR)/tests/test_compat
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc $(LOADER_SRCS) src/platform/android.c src/platform/root_backend.c src/daemon/event_loop.c src/daemon/companion.c tests/api/test_loader_e2e.c -ldl -lpthread -o $(BUILD_DIR)/tests/test_loader_e2e
+	@$(BUILD_DIR)/tests/test_loader_e2e
 
 package: release verify-elf
 	@chmod +x scripts/package.sh

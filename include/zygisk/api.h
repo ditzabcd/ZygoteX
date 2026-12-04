@@ -61,7 +61,7 @@ typedef enum {
     ZX_OPT_DLCLOSE_MODULE_LIBRARY = 1
 } zx_option_t;
 
-/* AppSpecializeArgs ABI layout for API v1 */
+/* AppSpecializeArgs ABI layout for API v1 (10 pointer fields) */
 typedef struct {
     jint *uid;
     jint *gid;
@@ -75,7 +75,7 @@ typedef struct {
     jstring *app_data_dir;
 } zx_app_specialize_args_v1_t;
 
-/* AppSpecializeArgs ABI layout for API v2, v3, v4 */
+/* AppSpecializeArgs ABI layout for API v2, v3, v4 (17 pointer fields) */
 typedef struct {
     jint *uid;
     jint *gid;
@@ -97,7 +97,7 @@ typedef struct {
     jboolean *mount_storage_dirs;
 } zx_app_specialize_args_v2_t;
 
-/* AppSpecializeArgs ABI layout for API v5 */
+/* AppSpecializeArgs ABI layout for API v5 (18 pointer fields) */
 typedef struct {
     jint *uid;
     jint *gid;
@@ -121,7 +121,7 @@ typedef struct {
     jboolean *mount_sysprop_overrides;
 } zx_app_specialize_args_v5_t;
 
-/* ServerSpecializeArgs ABI layout (identical across API v1..v5) */
+/* ServerSpecializeArgs ABI layout (identical across API v1..v5, 6 pointer fields) */
 typedef struct {
     jint *uid;
     jint *gid;
@@ -131,7 +131,7 @@ typedef struct {
     jlong *effective_capabilities;
 } zx_server_specialize_args_t;
 
-/* Module ABI structure populated by third-party modules */
+/* Module ABI structure populated by third-party C/C++ modules */
 typedef struct {
     long api_version;
     void *impl;
@@ -176,6 +176,52 @@ typedef struct {
 /* Standard entry point symbols exported by Zygisk modules */
 typedef void (*zygisk_module_entry_fn)(void *module_abi, void *api_table);
 typedef void (*zygisk_companion_entry_fn)(int client_fd);
+
+/* Compile-time ABI layout verification for LP64 and ILP32 */
+#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
+_Static_assert(sizeof(zx_app_specialize_args_v1_t) == 10 * sizeof(void *),
+               "zx_app_specialize_args_v1_t size mismatch");
+_Static_assert(sizeof(zx_app_specialize_args_v2_t) == 17 * sizeof(void *),
+               "zx_app_specialize_args_v2_t size mismatch");
+_Static_assert(sizeof(zx_app_specialize_args_v5_t) == 18 * sizeof(void *),
+               "zx_app_specialize_args_v5_t size mismatch");
+_Static_assert(sizeof(zx_server_specialize_args_t) == 6 * sizeof(void *),
+               "zx_server_specialize_args_t size mismatch");
+
+_Static_assert(sizeof(zx_module_abi_t) == sizeof(long) + 5 * sizeof(void *),
+               "zx_module_abi_t size mismatch");
+_Static_assert(offsetof(zx_module_abi_t, api_version) == 0,
+               "zx_module_abi_t.api_version offset mismatch");
+_Static_assert(offsetof(zx_module_abi_t, impl) == sizeof(long),
+               "zx_module_abi_t.impl offset mismatch");
+_Static_assert(offsetof(zx_module_abi_t, preAppSpecialize) == sizeof(long) + sizeof(void *),
+               "zx_module_abi_t.preAppSpecialize offset mismatch");
+_Static_assert(offsetof(zx_module_abi_t, postAppSpecialize) == sizeof(long) + 2 * sizeof(void *),
+               "zx_module_abi_t.postAppSpecialize offset mismatch");
+_Static_assert(offsetof(zx_module_abi_t, preServerSpecialize) == sizeof(long) + 3 * sizeof(void *),
+               "zx_module_abi_t.preServerSpecialize offset mismatch");
+_Static_assert(offsetof(zx_module_abi_t, postServerSpecialize) == sizeof(long) + 4 * sizeof(void *),
+               "zx_module_abi_t.postServerSpecialize offset mismatch");
+
+_Static_assert(sizeof(zx_api_table_v1_t) == 10 * sizeof(void *),
+               "zx_api_table_v1_t size mismatch");
+_Static_assert(sizeof(zx_api_table_v4_t) == 10 * sizeof(void *),
+               "zx_api_table_v4_t size mismatch");
+_Static_assert(offsetof(zx_api_table_v1_t, pltHookRegister) == offsetof(zx_api_table_v4_t, pltHookRegister),
+               "pltHookRegister slot offset mismatch between v1 and v4");
+_Static_assert(offsetof(zx_api_table_v1_t, pltHookExclude) == offsetof(zx_api_table_v4_t, exemptFd),
+               "slot 4 offset mismatch between v1 pltHookExclude and v4 exemptFd");
+_Static_assert(offsetof(zx_api_table_v1_t, pltHookCommit) == offsetof(zx_api_table_v4_t, pltHookCommit),
+               "pltHookCommit slot offset mismatch between v1 and v4");
+_Static_assert(offsetof(zx_api_table_v1_t, connectCompanion) == offsetof(zx_api_table_v4_t, connectCompanion),
+               "connectCompanion slot offset mismatch between v1 and v4");
+_Static_assert(offsetof(zx_api_table_v1_t, setOption) == offsetof(zx_api_table_v4_t, setOption),
+               "setOption slot offset mismatch between v1 and v4");
+_Static_assert(offsetof(zx_api_table_v1_t, getModuleDir) == offsetof(zx_api_table_v4_t, getModuleDir),
+               "getModuleDir slot offset mismatch between v1 and v4");
+_Static_assert(offsetof(zx_api_table_v1_t, getFlags) == offsetof(zx_api_table_v4_t, getFlags),
+               "getFlags slot offset mismatch between v1 and v4");
+#endif
 
 #ifdef __cplusplus
 }

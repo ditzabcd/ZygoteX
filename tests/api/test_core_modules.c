@@ -1,3 +1,4 @@
+#include <elf.h>
 #include "core/common.h"
 #include "core/config.h"
 #include "internal/core_internal.h"
@@ -195,14 +196,24 @@ static void test_discovery_and_sealed_memfd(zx_test_ctx_t *t) {
     mkdir(sub_a, 0755);
     mkdir(sub_b, 0755);
 
+    Elf64_Ehdr ehdr;
+    memset(&ehdr, 0, sizeof(ehdr));
+    memcpy(ehdr.e_ident, ELFMAG, SELFMAG);
+    ehdr.e_ident[EI_CLASS] = ELFCLASS64;
+    ehdr.e_ident[EI_DATA] = ELFDATA2LSB;
+    ehdr.e_ident[EI_VERSION] = EV_CURRENT;
+    ehdr.e_type = ET_DYN;
+    ehdr.e_machine = EM_AARCH64;
+    ehdr.e_version = EV_CURRENT;
+
     FILE *fa = fopen(so_a, "wb");
     ZX_ASSERT_NOT_NULL(t, fa);
-    ZX_ASSERT_EQ_SIZE(t, fwrite("ELFDATA", 1, 7, fa), 7);
+    ZX_ASSERT_EQ_SIZE(t, fwrite(&ehdr, 1, sizeof(ehdr), fa), sizeof(ehdr));
     fclose(fa);
 
     FILE *fb = fopen(so_b, "wb");
     ZX_ASSERT_NOT_NULL(t, fb);
-    ZX_ASSERT_EQ_SIZE(t, fwrite("ELFDATA", 1, 7, fb), 7);
+    ZX_ASSERT_EQ_SIZE(t, fwrite(&ehdr, 1, sizeof(ehdr), fb), sizeof(ehdr));
     fclose(fb);
 
     FILE *fd = fopen(dis_b, "wb");

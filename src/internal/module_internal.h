@@ -18,6 +18,27 @@ extern "C" {
 
 struct zx_module_registry;
 
+/* Granular module discovery & registration states */
+typedef enum {
+    ZX_MOD_STATUS_DISCOVERED   = 0,
+    ZX_MOD_STATUS_DISABLED     = 1,
+    ZX_MOD_STATUS_REMOVED      = 2,
+    ZX_MOD_STATUS_NO_ZYGISK    = 3,
+    ZX_MOD_STATUS_ABI_MISMATCH = 4,
+    ZX_MOD_STATUS_INVALID_LIB  = 5,
+    ZX_MOD_STATUS_LOAD_FAILED  = 6,
+    ZX_MOD_STATUS_READY        = 7,
+    ZX_MOD_STATUS_REGISTERED   = 8
+} zx_module_status_t;
+
+/* Detailed diagnostic entry per scanned module directory */
+typedef struct {
+    char name[ZX_MAX_MODULE_NAME];
+    char so_path[ZX_MAX_PATH];
+    zx_module_status_t status;
+    long api_version;
+} zx_module_report_entry_t;
+
 /* Single loaded Zygisk module instance */
 typedef struct {
     size_t index;
@@ -52,7 +73,15 @@ typedef struct {
     char so_path[ZX_MAX_PATH];
 } zx_discovered_module_t;
 
-/* Module discovery & sealed memfd creation */
+/* ELF validation & granular module discovery */
+const char *zx_module_status_name(zx_module_status_t status);
+zx_module_status_t zx_discovery_validate_elf_for_abi(const char *so_path, const char *abi_name);
+
+zx_status_t zx_discovery_scan_detailed(const char *modules_dir, const char *abi_name,
+                                       bool ignore_disable,
+                                       zx_module_report_entry_t *out_reports,
+                                       size_t max_reports, size_t *out_report_count);
+
 zx_status_t zx_discovery_scan_dir(const char *modules_dir, const char *abi_name,
                                   bool ignore_disable, zx_discovered_module_t *out_list,
                                   size_t max_count, size_t *out_count);

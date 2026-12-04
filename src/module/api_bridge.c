@@ -5,6 +5,38 @@
 #include <string.h>
 #include <unistd.h>
 
+static int g_exempt_fds[ZX_MAX_EXEMPT_FDS];
+static size_t g_exempt_fd_count = 0;
+
+static void record_exempt_fd(zx_module_registry_t *reg, int fd) {
+    if (fd < 0) {
+        return;
+    }
+
+    if (reg != NULL) {
+        for (size_t i = 0; i < ZX_MAX_EXEMPT_FDS; i++) {
+            if (reg->exempt_fds[i] == fd) {
+                break;
+            }
+            if (reg->exempt_fds[i] < 0) {
+                reg->exempt_fds[i] = fd;
+                break;
+            }
+        }
+    }
+
+    for (size_t i = 0; i < g_exempt_fd_count; i++) {
+        if (g_exempt_fds[i] == fd) {
+            return;
+        }
+    }
+    if (g_exempt_fd_count < ZX_MAX_EXEMPT_FDS) {
+        g_exempt_fds[g_exempt_fd_count++] = fd;
+    } else {
+        LOGW("exemptFd: table full (max %d), ignoring fd %d", ZX_MAX_EXEMPT_FDS, fd);
+    }
+}
+
 static bool bridge_register_module(void *impl, zx_module_abi_t *module_abi) {
     zx_loaded_module_t *mod = (zx_loaded_module_t *)impl;
     if (mod == NULL || module_abi == NULL) {
@@ -13,7 +45,7 @@ static bool bridge_register_module(void *impl, zx_module_abi_t *module_abi) {
 
     zx_compat_module_state_t state;
     if (zx_compat_validate_module_abi(module_abi, &state) != ZX_OK) {
-        LOGE("module '%s' rejected: unsupported ABI version %ld",
+        LOGE("module '%s' rejected: invalid or unsupported ABI (version %ld)",
              mod->name, module_abi->api_version);
         return false;
     }
@@ -22,14 +54,39 @@ static bool bridge_register_module(void *impl, zx_module_abi_t *module_abi) {
     mod->compat = state;
     mod->registered = true;
     mod->active = true;
+
+    /*
+     * Switch the live API table buffer (&mod->api_v4 passed to zygisk_module_entry)
+     * to match the negotiated API version so any post-registration API calls inside
+     * zygisk_module_entry use the exact v1..v3 or v4..v5 function signatures.
+     */
+    if (state.negotiated_api_version <= ZYGISK_API_VERSION_3) {
+        zx_api_table_v1_t adapted_v1 = mod->api_v1;
+        if (state.negotiated_api_version == ZYGISK_API_VERSION_1) {
+            adapted_v1.getModuleDir = NULL;
+            adapted_v1.getFlags = NULL;
+        }
+        memcpy(&mod->api_v4, &adapted_v1, sizeof(adapted_v1));
+    }
+
     return true;
 }
 
 static void bridge_hook_jni_methods(JNIEnv *env, const char *class_name,
                                     JNINativeMethod *methods, int num_methods) {
-    if (env == NULL || class_name == NULL || methods == NULL || num_methods <= 0) {
+    if (env == NULL || class_name == NULL || class_name[0] == '\0' ||
+        methods == NULL || num_methods <= 0) {
+        LOGW("hookJniNativeMethods: invalid arguments");
         return;
     }
+
+    for (int i = 0; i < num_methods; i++) {
+        if (methods[i].name == NULL || methods[i].signature == NULL || methods[i].fnPtr == NULL) {
+            LOGW("hookJniNativeMethods: null entry at index %d for %s", i, class_name);
+            return;
+        }
+    }
+
 #ifdef ZX_HAS_JNI_H
     jclass cls = (*env)->FindClass(env, class_name);
     if (cls == NULL) {
@@ -52,21 +109,35 @@ static void bridge_hook_jni_methods(JNIEnv *env, const char *class_name,
 
 static void bridge_plt_hook_register_v1(const char *regex, const char *symbol,
                                         void *new_func, void **old_func) {
+    if (regex == NULL || symbol == NULL || new_func == NULL) {
+        LOGW("pltHookRegister(v1..v3): invalid arguments");
+        return;
+    }
     zx_plt_hook_register_regex(regex, symbol, new_func, old_func);
 }
 
 static void bridge_plt_hook_exclude_v1(const char *regex, const char *symbol) {
+    if (regex == NULL || symbol == NULL) {
+        return;
+    }
     zx_plt_hook_exclude_regex(regex, symbol);
 }
 
 static void bridge_plt_hook_register_v4(dev_t dev, ino_t inode, const char *symbol,
                                         void *new_func, void **old_func) {
+    if (symbol == NULL || new_func == NULL) {
+        LOGW("pltHookRegister(v4..v5): invalid arguments");
+        return;
+    }
     zx_plt_hook_register_inode(dev, inode, symbol, new_func, old_func);
 }
 
 static void bridge_exempt_fd_v4(int fd) {
-    /* Recorded globally for Zygote fd sanitization */
-    (void)fd;
+    if (fd < 0) {
+        LOGW("exemptFd: ignoring invalid fd %d", fd);
+        return;
+    }
+    record_exempt_fd(NULL, fd);
 }
 
 static bool bridge_plt_hook_commit(void) {
@@ -96,7 +167,6 @@ static int bridge_connect_companion(void *impl) {
         return -1;
     }
 
-    /* Stream is now bridged directly to the module's companion process */
     return sock;
 }
 
@@ -138,6 +208,9 @@ static int bridge_get_module_dir(void *impl) {
     }
 
     close(sock);
+    if (dir_fd >= 0) {
+        record_exempt_fd(mod->registry, dir_fd);
+    }
     return dir_fd;
 }
 
