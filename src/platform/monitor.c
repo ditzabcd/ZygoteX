@@ -1,3 +1,4 @@
+#include <sys/un.h>
 #include "internal/platform_internal.h"
 #include "core/config.h"
 #include "ipc/protocol.h"
