@@ -15,6 +15,12 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+ZX_EXPORT bool entry(void *start_addr, size_t block_size, const char *workdir, int mode);
+ZX_EXPORT zx_status_t zx_loader_run_specialize_cycle(const char *workdir,
+                                                     bool is_server,
+                                                     zx_canonical_app_args_t *app_args,
+                                                     zx_canonical_server_args_t *srv_args);
+
 static pthread_mutex_t g_loader_lock = PTHREAD_MUTEX_INITIALIZER;
 static zx_module_registry_t g_registry;
 static char g_workdir[ZX_MAX_PATH] = ZX_DEFAULT_WORKDIR;
@@ -24,12 +30,10 @@ static bool g_in_specialize = false;
 static bool g_is_system_server = false;
 static uint32_t g_callback_runs = 0;
 
-/* Saved original JNI method pointers for com/android/internal/os/Zygote */
 static void *g_orig_fork_and_specialize = NULL;
 static void *g_orig_specialize_app_process = NULL;
 static void *g_orig_fork_system_server = NULL;
 
-/* Saved original PLT targets */
 static int (*g_orig_jni_register_natives)(JNIEnv *env, const char *class_name,
                                           const JNINativeMethod *methods,
                                           int num_methods) = NULL;
@@ -118,7 +122,6 @@ static void finalize_post_specialize(const zx_canonical_app_args_t *app_args,
     }
 
     g_callback_runs++;
-    report_telemetry_to_daemon(0, (uint32_t)g_registry.count, g_callback_runs);
 
     if (g_registry.dlclose_requested) {
         LOGI("loader: unloading module libraries per ZX_OPT_DLCLOSE_MODULE_LIBRARY");
@@ -126,7 +129,6 @@ static void finalize_post_specialize(const zx_canonical_app_args_t *app_args,
     }
 }
 
-/* Wrapper for com.android.internal.os.Zygote.nativeSpecializeAppProcess */
 static void hooked_native_specialize_app_process(
     JNIEnv *env, jclass clazz, jint uid, jint gid, jintArray gids, jint runtime_flags,
     jobjectArray rlimits, jint mount_external, jstring se_info, jstring nice_name,
@@ -177,7 +179,6 @@ static void hooked_native_specialize_app_process(
     g_in_specialize = false;
 }
 
-/* Wrapper for com.android.internal.os.Zygote.nativeForkAndSpecialize */
 static jint hooked_native_fork_and_specialize(
     JNIEnv *env, jclass clazz, jint uid, jint gid, jintArray gids, jint runtime_flags,
     jobjectArray rlimits, jint mount_external, jstring se_info, jstring nice_name,
@@ -235,7 +236,6 @@ static jint hooked_native_fork_and_specialize(
     return child_pid;
 }
 
-/* Wrapper for com.android.internal.os.Zygote.nativeForkSystemServer */
 static jint hooked_native_fork_system_server(
     JNIEnv *env, jclass clazz, uid_t uid, gid_t gid, jintArray gids,
     jint runtime_flags, jobjectArray rlimits, jlong permitted_capabilities,
@@ -333,10 +333,6 @@ static int hooked_jni_register_natives(JNIEnv *env, const char *class_name,
 
 static int hooked_selinux_android_setcontext(uid_t uid, int is_system_server,
                                            const char *seinfo, const char *pkgname) {
-    /*
-     * Fallback specialization hook when libzygotex.so was injected after
-     * com/android/internal/os/Zygote RegisterNatives already completed.
-     */
     bool fallback_triggered = !g_in_specialize;
     zx_canonical_app_args_t fallback_app;
     zx_canonical_server_args_t fallback_srv;
@@ -419,12 +415,6 @@ static bool install_zygote_plt_hooks(void) {
 
     return committed || (old_jni != NULL) || (old_selinux != NULL);
 }
-
-ZX_EXPORT bool entry(void *start_addr, size_t block_size, const char *workdir, int mode);
-ZX_EXPORT zx_status_t zx_loader_run_specialize_cycle(const char *workdir,
-                                                     bool is_server,
-                                                     zx_canonical_app_args_t *app_args,
-                                                     zx_canonical_server_args_t *srv_args);
 
 ZX_EXPORT bool entry(void *start_addr, size_t block_size, const char *workdir, int mode) {
     (void)start_addr;

@@ -17,6 +17,97 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+static pid_t g_attempted_pids[32];
+static size_t g_attempted_count = 0;
+
+static bool was_pid_attempted(pid_t pid) {
+    for (size_t i = 0; i < g_attempted_count; i++) {
+        if (g_attempted_pids[i] == pid) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void mark_pid_attempted(pid_t pid) {
+    if (was_pid_attempted(pid)) {
+        return;
+    }
+    if (g_attempted_count < ZX_ARRAY_LEN(g_attempted_pids)) {
+        g_attempted_pids[g_attempted_count++] = pid;
+    } else {
+        memmove(&g_attempted_pids[0], &g_attempted_pids[1],
+                (ZX_ARRAY_LEN(g_attempted_pids) - 1) * sizeof(pid_t));
+        g_attempted_pids[ZX_ARRAY_LEN(g_attempted_pids) - 1] = pid;
+    }
+}
+
+static bool is_zygote_ready_for_injection(pid_t pid) {
+    char stat_path[64];
+    snprintf(stat_path, sizeof(stat_path), "/proc/%d/stat", (int)pid);
+    FILE *fp = fopen(stat_path, "r");
+    if (fp == NULL) {
+        return false;
+    }
+
+    char buf[512];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    if (n == 0) {
+        return false;
+    }
+    buf[n] = '\0';
+
+    char *rparen = strrchr(buf, ')');
+    if (rparen == NULL || rparen[1] != ' ' || rparen[2] != 'S') {
+        return false;
+    }
+
+    char wchan_path[64];
+    snprintf(wchan_path, sizeof(wchan_path), "/proc/%d/wchan", (int)pid);
+    FILE *wfp = fopen(wchan_path, "r");
+    if (wfp != NULL) {
+        char wchan[128] = {0};
+        if (fgets(wchan, sizeof(wchan), wfp) != NULL) {
+            if (strstr(wchan, "epoll") != NULL ||
+                strstr(wchan, "poll") != NULL ||
+                strstr(wchan, "accept") != NULL) {
+                fclose(wfp);
+                return true;
+            }
+        }
+        fclose(wfp);
+    }
+
+    unsigned long long starttime_ticks = 0;
+    const char *p = rparen + 4;
+    int field = 4;
+    while (*p != '\0' && field < 22) {
+        if (*p == ' ') {
+            field++;
+        }
+        p++;
+    }
+    if (field == 22) {
+        starttime_ticks = strtoull(p, NULL, 10);
+    }
+
+    FILE *ufp = fopen("/proc/uptime", "r");
+    long clk_tck = sysconf(_SC_CLK_TCK);
+    if (ufp != NULL && clk_tck > 0 && starttime_ticks > 0) {
+        double up_sec = 0.0;
+        if (fscanf(ufp, "%lf", &up_sec) == 1) {
+            fclose(ufp);
+            double proc_start_sec = (double)starttime_ticks / (double)clk_tck;
+            return (up_sec - proc_start_sec) >= 8.0;
+        }
+    }
+    if (ufp != NULL) {
+        fclose(ufp);
+    }
+    return false;
+}
+
 static void notify_daemon_injection(const char *workdir, bool is_64bit, uint32_t count) {
     if (count == 0) {
         return;
@@ -51,20 +142,23 @@ static void inject_unhooked_zygotes(const char *workdir) {
         uint32_t injected = 0;
         for (size_t i = 0; i < count; i++) {
             pid_t pid = pids[i];
-            if (zx_proc_has_library_mapped(pid, ZX_LIB_NAME)) {
+            if (zx_proc_has_library_mapped(pid, ZX_LIB_NAME) || was_pid_attempted(pid)) {
                 continue;
             }
+            if (!is_zygote_ready_for_injection(pid)) {
+                continue;
+            }
+            mark_pid_attempted(pid);
             bool hooked = false;
             if (zx_ptrace_inject(pid, lib_path, workdir, ZX_TRACE_SPAWN, &hooked)) {
                 LOGI("injected %s into zygote pid %d (hooked=%d)",
-                     ZX_LIB_NAME, pid, hooked ? 1 : 0);
+                     ZX_LIB_NAME, (int)pid, hooked ? 1 : 0);
                 injected++;
             }
         }
         notify_daemon_injection(workdir, is_64bit, injected);
     }
 
-    /* On 64-bit devices, delegate 32-bit zygote injection to zygotex-ctl32 if present */
     if (is_64bit) {
         char ctl32_path[ZX_MAX_PATH];
         char lib32_path[ZX_MAX_PATH];
@@ -76,11 +170,15 @@ static void inject_unhooked_zygotes(const char *workdir) {
             size_t count32 = zx_proc_find_zygotes(false, pids32, ZX_ARRAY_LEN(pids32));
             for (size_t i = 0; i < count32; i++) {
                 pid_t pid = pids32[i];
-                if (zx_proc_has_library_mapped(pid, ZX_LIB_NAME)) {
+                if (zx_proc_has_library_mapped(pid, ZX_LIB_NAME) || was_pid_attempted(pid)) {
                     continue;
                 }
+                if (!is_zygote_ready_for_injection(pid)) {
+                    continue;
+                }
+                mark_pid_attempted(pid);
                 char pid_str[32];
-                snprintf(pid_str, sizeof(pid_str), "%d", pid);
+                snprintf(pid_str, sizeof(pid_str), "%d", (int)pid);
                 pid_t child = fork();
                 if (child == 0) {
                     execl(ctl32_path, ZX_CTL_NAME_32, "trace", pid_str,
@@ -178,6 +276,7 @@ int zx_monitor_run(const char *workdir) {
                         zx_ipc_read_u8(cfd, &cmd) == ZX_OK) {
                         if (cmd == ZX_CTL_CMD_START || cmd == ZX_CTL_CMD_REARM) {
                             active = true;
+                            g_attempted_count = 0;
                             inject_unhooked_zygotes(dir);
                         } else if (cmd == ZX_CTL_CMD_STOP) {
                             active = false;

@@ -85,7 +85,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
-            MESSAGE="✅ *ZygoteX Build Success!*%0A- Repository: ${GITHUB_REPOSITORY}\%0A- Version:${{ steps.meta.outputs.ver_name }} (${{ steps.meta.outputs.ver_code }})\%0A- Commit:${GITHUB_SHA::7}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            MESSAGE="✅ *ZygoteX Build Success!*%0A- Repository: ${GITHUB_REPOSITORY}%0A- Version: ${{ steps.meta.outputs.ver_name }} (${{ steps.meta.outputs.ver_code }})%0A- Commit: ${GITHUB_SHA::7}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               -d "chat_id=@ditzkrx6886" \
               -d "text=${MESSAGE}" \
@@ -98,15 +98,61 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: |
           if [ -n "$TELEGRAM_BOT_TOKEN" ]; then
-            MESSAGE="❌ *ZygoteX Build Failed!*%0A- Repository: ${GITHUB_REPOSITORY}%0A- Ref: ${GITHUB_REF}\%0A- Commit:${GITHUB_SHA::7}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+            MESSAGE="❌ *ZygoteX Build Failed!*%0A- Repository: ${GITHUB_REPOSITORY}%0A- Ref: ${GITHUB_REF}%0A- Commit: ${GITHUB_SHA::7}%0A- [View Workflow Run](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
               -d "chat_id=@ditzkrx6886" \
               -d "text=${MESSAGE}" \
               -d "parse_mode=Markdown"
           fi
 
-  release:
+  boot-test:
     needs: build
+    name: Headless Mini Emulator Boot & Zygote Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Module Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: zygotex-module-release
+          path: build/dist
+
+      - name: Enable KVM permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Mini AOSP Headless Emulator Boot Test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 2048M
+          disk-size: 2048M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: |
+            adb root
+            adb wait-for-device
+            mkdir -p /tmp/zygotex_unpacked
+            unzip -q build/dist/*.zip -d /tmp/zygotex_unpacked
+            adb shell "mkdir -p /data/adb/modules/zygotex"
+            adb push /tmp/zygotex_unpacked/. /data/adb/modules/zygotex/
+            adb shell "chmod -R 0755 /data/adb/modules/zygotex/*.sh /data/adb/modules/zygotex/bin"
+            adb shell "sh /data/adb/modules/zygotex/post-fs-data.sh"
+            adb shell "setprop sys.boot_completed 0 && setprop ctl.restart zygote"
+            timeout 90 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = "1" ]; do sleep 2; done'
+            adb shell "sh /data/adb/modules/zygotex/service.sh"
+            sleep 5
+            STATUS_OUT=$(adb shell "/data/system/zygotex/bin/zygotex-ctl64 status")
+            echo "$STATUS_OUT"
+            echo "$STATUS_OUT" | grep -q "1 injected"
+            adb shell "am start -W -n com.android.settings/.Settings"
+
+  release:
+    needs: [build, boot-test]
     name: Publish GitHub Release
     if: success() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
