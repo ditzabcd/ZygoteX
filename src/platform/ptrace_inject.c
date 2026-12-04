@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include "platform/android.h"
 #include "core/config.h"
 #include "internal/core_internal.h"
