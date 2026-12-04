@@ -33,8 +33,8 @@ id=zygotex
 name=ZygoteX Zygisk Framework
 version=$VER_NAME
 versionCode=$VER_CODE
-author=ZygoteX Contributors
-description=Lightweight, stable, and highly compatible C11 Zygisk implementation.
+author=ditzz/karr
+description=Lightweight C11 Zygisk implementation with API v1-v5 compatibility.
 PROP
 
 (

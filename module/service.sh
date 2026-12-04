@@ -1,16 +1,11 @@
+#!/system/bin/sh
 MODPATH=${0%/*}
 WORKDIR="/data/system/zygotex"
 mkdir -p "$WORKDIR"
 
-# Start clean background services if available
-if [ -x "$MODPATH/bin/arm64-v8a/zygotexd" ]; then
-    ABI_BIN="$MODPATH/bin/arm64-v8a/zygotexd"
-elif [ -x "$MODPATH/bin/armeabi-v7a/zygotexd" ]; then
-    ABI_BIN="$MODPATH/bin/armeabi-v7a/zygotexd"
-else
-    ABI_BIN=""
-fi
+ABI=$(getprop ro.product.cpu.abi)
+ABI_BIN="$MODPATH/bin/$ABI/zygotexd"
 
-if [ -n "$ABI_BIN" ]; then
+if [ -x "$ABI_BIN" ] && ! pidof zygotexd >/dev/null 2>&1; then
     "$ABI_BIN" --workdir "$WORKDIR" &
 fi
