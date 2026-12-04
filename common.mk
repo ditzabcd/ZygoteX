@@ -104,5 +104,8 @@ HOST_CFLAGS := \
     -Wextra \
     -Werror \
     -Wpedantic \
+    -Wshadow \
+    -Wstrict-prototypes \
+    -Wmissing-prototypes \
     -Iinclude \
     -Itests

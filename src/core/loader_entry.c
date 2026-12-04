@@ -420,6 +420,12 @@ static bool install_zygote_plt_hooks(void) {
     return committed || (old_jni != NULL) || (old_selinux != NULL);
 }
 
+ZX_EXPORT bool entry(void *start_addr, size_t block_size, const char *workdir, int mode);
+ZX_EXPORT zx_status_t zx_loader_run_specialize_cycle(const char *workdir,
+                                                     bool is_server,
+                                                     zx_canonical_app_args_t *app_args,
+                                                     zx_canonical_server_args_t *srv_args);
+
 ZX_EXPORT bool entry(void *start_addr, size_t block_size, const char *workdir, int mode) {
     (void)start_addr;
     (void)block_size;
